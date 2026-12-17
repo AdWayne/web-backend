@@ -1,0 +1,285 @@
+{
+  "info": {
+    "name": "Delivery API (учебный проект, Node.js)",
+    "description": "Задайте переменные baseUrl (адрес сервера + /api) и operatorPassword (значение OPERATOR_PASSWORD), затем выполните запросы по порядку.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "orderId",
+      "value": ""
+    },
+    {
+      "key": "expressId",
+      "value": ""
+    },
+    {
+      "key": "operatorPassword",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Регистрация клиента",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/register",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Тест Клиент\",\"login\":\"client\",\"password\":\"test-pass-1\",\"phone\":\"+77001112233\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Зарегистрирован (201) или уже есть (400)', () => pm.expect(pm.response.code).to.be.oneOf([201, 400]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Вход клиента",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"login\":\"client\",\"password\":\"test-pass-1\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 и выдан токен', () => { pm.response.to.have.status(200); pm.collectionVariables.set('token', pm.response.json().token); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Создать обычный заказ",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"address\":\"г. Алматы, ул. Сатпаева, 22\",\"phone\":\"+77001234567\",\"deliveryType\":\"standard\",\"items\":[{\"name\":\"Наушники\",\"quantity\":2,\"price\":1500}]}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201, сумма 3990', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().total).to.eql(3990); pm.collectionVariables.set('orderId', pm.response.json().id); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Создать экспресс-заказ",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"address\":\"г. Алматы, пр. Абая, 10\",\"phone\":\"+77001234567\",\"deliveryType\":\"express\",\"items\":[{\"name\":\"Зарядка\",\"quantity\":1,\"price\":5000}]}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201, экспресс с приоритетом 1', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().deliveryType).to.eql('express'); pm.expect(pm.response.json().priority).to.eql(1); pm.collectionVariables.set('expressId', pm.response.json().id); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Список заказов",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/orders"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200, это список', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Информация о заказе",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/orders/{{orderId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Вход оператора",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"login\":\"operator\",\"password\":\"{{operatorPassword}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 и выдан токен', () => { pm.response.to.have.status(200); pm.collectionVariables.set('token', pm.response.json().token); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Изменить статус",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/orders/{{expressId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"status\":\"ВОбработке\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200, статус изменен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('ВОбработке'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Отследить доставку",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/delivery/{{expressId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200, есть история из 2 шагов', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().history).to.have.lengthOf(2); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Отменить заказ",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/orders/{{orderId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200, отменен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('Отменен'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. Без токена (ошибка)",
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "url": "{{baseUrl}}/orders"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
