@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "description": "Учебный проект: REST API службы доставки",
   "private": true,
-  "main": "src/server.js",
+  "main": "index.js",
   "engines": {
     "node": ">=20.12"
   },
   "scripts": {
-    "start": "node src/server.js",
+    "start": "node index.js",
     "test": "node --test"
   },
   "dependencies": {

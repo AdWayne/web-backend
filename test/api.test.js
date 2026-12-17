@@ -1,7 +1,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createPool, migrate } = require('../src/db');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/routes');
 const { createUser } = require('../src/auth');
 
 try { process.loadEnvFile(); } catch { /* переменные уже заданы */ }
