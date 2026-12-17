@@ -6,14 +6,14 @@ const scrypt = promisify(crypto.scrypt);
 const hashPassword = async (password, salt) => (await scrypt(password, salt, 64)).toString('hex');
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
-async function createUser(db, { name, login, password, phone }, isOperator = false) {
+async function createUser(db, { name, login, password, phone, role }, isOperator = false) {
   const salt = crypto.randomBytes(16).toString('hex');
   const { rows } = await db.query(
-    `INSERT INTO users (login, name, phone, salt, password_hash, is_operator)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO users (login, name, phone, salt, password_hash, is_operator, is_courier)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (login) DO NOTHING
-     RETURNING id, name, is_operator`,
-    [login, name, phone, salt, await hashPassword(password, salt), isOperator]
+     RETURNING id, name, is_operator, is_courier`,
+    [login, name, phone, salt, await hashPassword(password, salt), isOperator, !isOperator && role === 'courier']
   );
   return rows[0]; // undefined, если логин занят
 }
@@ -42,7 +42,7 @@ async function userByToken(db, header) {
   const token = /^Bearer (\S+)$/.exec(header ?? '')?.[1];
   if (!token) return null;
   const { rows } = await db.query(
-    `SELECT u.id, u.name, u.is_operator FROM tokens t JOIN users u ON u.id = t.user_id
+    `SELECT u.id, u.name, u.is_operator, u.is_courier FROM tokens t JOIN users u ON u.id = t.user_id
      WHERE t.token_hash = $1 AND t.expires_at > now()`,
     [hashToken(token)]
   );

@@ -26,7 +26,19 @@ const orderView = (o) => ({
   deliveryCost: Number(o.delivery_cost),
   total: Number(o.total),
   items: o.items,
+  courier: o.courier ?? '',
 });
+
+// Заказ вместе с именем курьера.
+const COURIER_NAME = '(SELECT name FROM users WHERE users.id = orders.courier_id) AS courier';
+const ACTIVE = ['Новый', 'ВОбработке', 'ПереданКурьеру', 'ВПути'];
+
+// Клиент видит свои заказы, курьер - свободные и взятые им, оператор - все.
+function canSee(order, user) {
+  if (user.is_operator) return true;
+  if (!user.is_courier) return order.user_id === user.id;
+  return order.courier_id === null ? ACTIVE.includes(order.status) : order.courier_id === user.id;
+}
 
 const addHistory = (db, orderId, status) =>
   db.query('INSERT INTO delivery_history (order_id, status, comment) VALUES ($1, $2, $3)',
@@ -54,18 +66,26 @@ function loginLimiter() {
 // Чужой заказ для клиента выглядит так же, как несуществующий.
 async function findOrder(db, id, user, lock = false) {
   if (UUID.test(id)) {
-    const { rows } = await db.query(`SELECT * FROM orders WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
-    if (rows[0] && (user.is_operator || rows[0].user_id === user.id)) return rows[0];
+    const { rows } = await db.query(`SELECT *, ${COURIER_NAME} FROM orders WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
+    if (rows[0] && canSee(rows[0], user)) return rows[0];
   }
   throw new HttpError(404, 'Заказ не найден.');
 }
 
+// Отменяют заказ его клиент (пока новый) или оператор (пока не доставлен), этапы отмечает курьер.
 async function setStatus(db, order, status, user) {
-  if (status !== 'Отменен' && !user.is_operator) throw new HttpError(403, 'Менять статус доставки может только оператор.');
-  if (!STATUSES[order.status].next.includes(status)) {
-    throw new HttpError(409, `Нельзя изменить статус "${order.status}" на "${status}".`);
+  const cancel = status === 'Отменен';
+  if (cancel && !user.is_operator && order.user_id !== user.id) {
+    throw new HttpError(403, 'Отменить можно только свой заказ.');
   }
-  const { rows } = await db.query('UPDATE orders SET status = $2 WHERE id = $1 RETURNING *', [order.id, status]);
+  if (!cancel && !user.is_courier) throw new HttpError(403, 'Брать и доставлять заказы может только курьер.');
+  const allowed = cancel && user.is_operator
+    ? ACTIVE.includes(order.status)
+    : STATUSES[order.status].next.includes(status);
+  if (!allowed) throw new HttpError(409, `Нельзя изменить статус "${order.status}" на "${status}".`);
+  const { rows } = await db.query(
+    `UPDATE orders SET status = $2, courier_id = $3 WHERE id = $1 RETURNING *, ${COURIER_NAME}`,
+    [order.id, status, cancel ? order.courier_id : user.id]);
   await addHistory(db, order.id, status);
   return rows[0];
 }
@@ -91,7 +111,7 @@ function createApp(pool) {
     if (errors.length) throw new HttpError(400, errors.join(' '));
     const user = await auth.createUser(pool, data);
     if (!user) throw new HttpError(400, 'Пользователь с таким логином уже есть.');
-    res.status(201).json({ name: user.name, operator: user.is_operator });
+    res.status(201).json({ name: user.name, courier: user.is_courier, operator: user.is_operator });
   });
 
   app.post('/api/auth/login', async (req, res) => {
@@ -106,7 +126,7 @@ function createApp(pool) {
       throw new HttpError(401, 'Неверный логин или пароль.');
     }
     limiter.reset(key);
-    res.json({ token: await auth.issueToken(pool, user.id), name: user.name, operator: user.is_operator });
+    res.json({ token: await auth.issueToken(pool, user.id), name: user.name, courier: user.is_courier, operator: user.is_operator });
   });
 
   // Все, что ниже, только после входа.
@@ -119,8 +139,11 @@ function createApp(pool) {
   // Экспресс-заказы идут первыми.
   app.get('/api/orders', async (req, res) => {
     const { rows } = await pool.query(
-      'SELECT * FROM orders WHERE $1 OR user_id = $2 ORDER BY priority, created_at DESC',
-      [req.user.is_operator, req.user.id]);
+      `SELECT *, ${COURIER_NAME} FROM orders
+       WHERE $1 OR CASE WHEN $2 THEN courier_id = $3 OR (courier_id IS NULL AND status = ANY($4))
+                        ELSE user_id = $3 END
+       ORDER BY priority, created_at DESC`,
+      [req.user.is_operator, req.user.is_courier, req.user.id, ACTIVE]);
     res.json(rows.map(orderView));
   });
 
@@ -129,6 +152,7 @@ function createApp(pool) {
   });
 
   app.post('/api/orders', async (req, res) => {
+    if (req.user.is_courier || req.user.is_operator) throw new HttpError(403, 'Заказы создают только клиенты.');
     const { order, errors } = buildOrder(body(req));
     if (errors.length) throw new HttpError(400, errors.join(' '));
     const saved = await transaction(pool, async (db) => {
@@ -144,7 +168,7 @@ function createApp(pool) {
     res.status(201).json(orderView(saved));
   });
 
-  // Меняется либо статус (оператор), либо адрес и телефон нового заказа.
+  // Меняется либо статус (курьер), либо адрес и телефон нового заказа (клиент).
   app.put('/api/orders/:id', async (req, res) => {
     const data = body(req);
     const status = str(data.status);
@@ -157,24 +181,30 @@ function createApp(pool) {
     const saved = await transaction(pool, async (db) => {
       const order = await findOrder(db, req.params.id, req.user, true);
       if (status) {
-        // Отмену клиент делает через DELETE, здесь статусы меняет только оператор.
-        if (!req.user.is_operator) throw new HttpError(403, 'Менять статус доставки может только оператор.');
         return setStatus(db, order, status, req.user);
       }
+      if (order.user_id !== req.user.id) throw new HttpError(403, 'Данные получателя меняет только клиент заказа.');
       if (order.status !== 'Новый') throw new HttpError(409, 'Данные получателя можно менять только у нового заказа.');
       const newAddress = address || order.address;
       const newPhone = phone ? normalizePhone(phone) : order.phone;
       const errors = checkAddressAndPhone(newAddress, newPhone);
       if (errors.length) throw new HttpError(400, errors.join(' '));
-      const { rows } = await db.query('UPDATE orders SET address = $2, phone = $3 WHERE id = $1 RETURNING *',
+      const { rows } = await db.query(`UPDATE orders SET address = $2, phone = $3 WHERE id = $1 RETURNING *, ${COURIER_NAME}`,
         [order.id, newAddress, newPhone]);
       return rows[0];
     });
     res.json(orderView(saved));
   });
 
-  // Заказ не стирается, а отменяется: история сохраняется.
+  // DELETE отменяет заказ, история сохраняется.
+  // DELETE ?permanent=true - оператор удаляет заказ из базы вместе с историей.
   app.delete('/api/orders/:id', async (req, res) => {
+    if (req.query.permanent === 'true') {
+      if (!req.user.is_operator) throw new HttpError(403, 'Удалять заказы из базы может только оператор.');
+      const order = await findOrder(pool, req.params.id, req.user);
+      await pool.query('DELETE FROM orders WHERE id = $1', [order.id]); // история удаляется каскадом
+      return res.json({ deleted: order.id });
+    }
     const saved = await transaction(pool, async (db) =>
       setStatus(db, await findOrder(db, req.params.id, req.user, true), 'Отменен', req.user));
     res.json(orderView(saved));

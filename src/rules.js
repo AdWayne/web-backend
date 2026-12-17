@@ -6,9 +6,10 @@ const DELIVERY = {
 };
 
 const STATUSES = {
-  'Новый': { text: 'Заказ принят и ждет обработки', next: ['ВОбработке', 'Отменен'] },
+  'Новый': { text: 'Заказ принят и ждет курьера', next: ['ПереданКурьеру', 'Отменен'] },
+  // Остался только для заказов, созданных раньше.
   'ВОбработке': { text: 'Заказ собирается на складе', next: ['ПереданКурьеру', 'Отменен'] },
-  'ПереданКурьеру': { text: 'Заказ передан курьеру', next: ['ВПути'] },
+  'ПереданКурьеру': { text: 'Курьер взял заказ', next: ['ВПути'] },
   'ВПути': { text: 'Курьер в пути к получателю', next: ['Доставлен'] },
   'Доставлен': { text: 'Заказ доставлен', next: [] },
   'Отменен': { text: 'Заказ отменен', next: [] },
@@ -30,12 +31,14 @@ function checkRegistration(body) {
     login: str(body.login).toLowerCase(),
     password: typeof body.password === 'string' ? body.password : '',
     phone: normalizePhone(body.phone),
+    role: str(body.role) || 'client',
   };
   const errors = [];
   if (data.name.length < 2 || data.name.length > 100) errors.push('Укажите имя (от 2 до 100 символов).');
   if (!/^[a-z0-9_]{3,30}$/.test(data.login)) errors.push('Логин: от 3 до 30 латинских букв, цифр или знаков _.');
   if (data.password.length < 6 || data.password.length > 100) errors.push('Пароль: от 6 до 100 символов.');
   if (!data.phone) errors.push('Телефон укажите в формате +7XXXXXXXXXX.');
+  if (!['client', 'courier'].includes(data.role)) errors.push('role: client или courier.');
   return { data, errors };
 }
 

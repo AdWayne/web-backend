@@ -54,7 +54,10 @@ test('регистрация и вход', async () => {
   assert.equal((await call('POST', '/auth/register', { body: { login: 'a b' } })).status, 400);
   assert.equal((await call('POST', '/auth/register', { body: person('other') })).status, 201);
   assert.equal((await call('POST', '/auth/login', { body: { login: 'client', password: 'wrong' } })).status, 401);
-  for (const login of ['client', 'other', 'operator']) {
+  const courier = await call('POST', '/auth/register', { body: { ...person('courier'), role: 'courier' } });
+  assert.equal(courier.data.courier, true);
+  assert.equal((await call('POST', '/auth/register', { body: { ...person('boss'), role: 'operator' } })).status, 400);
+  for (const login of ['client', 'other', 'courier', 'operator']) {
     const res = await call('POST', '/auth/login', { body: { login, password: 'test-pass-1' } });
     assert.equal(res.status, 200);
     tokens[login] = res.data.token;
@@ -89,19 +92,34 @@ test('заказы, экспресс, доступ, статусы и отсле
   assert.equal((await call('GET', '/orders/abc', { as: 'client' })).status, 404);
   assert.equal((await call('PUT', a, { body: { address: 'г. Алматы, пр. Абая, 10' }, as: 'client' })).status, 200);
 
-  assert.equal((await call('PUT', b, { body: { status: 'ВОбработке' }, as: 'client' })).status, 403);
-  assert.equal((await call('PUT', b, { body: { status: 'Доставлен' }, as: 'operator' })).status, 409);
-  assert.equal((await call('PUT', b, { body: { status: 'constructor' }, as: 'operator' })).status, 400);
-  assert.equal((await call('PUT', b, { body: { status: 'ВОбработке' }, as: 'operator' })).status, 200);
-  assert.equal((await call('PUT', b, { body: { status: 'ПереданКурьеру' }, as: 'operator' })).status, 200);
+  assert.equal((await call('POST', '/orders', { body: order('standard'), as: 'courier' })).status, 403);
+  assert.equal((await call('POST', '/orders', { body: order('standard'), as: 'operator' })).status, 403);
+  assert.equal((await call('GET', '/orders', { as: 'courier' })).data.length, 2);
+  assert.equal((await call('PUT', b, { body: { status: 'ПереданКурьеру' }, as: 'client' })).status, 403);
+  assert.equal((await call('PUT', b, { body: { status: 'ПереданКурьеру' }, as: 'operator' })).status, 403);
+  assert.equal((await call('PUT', b, { body: { status: 'Доставлен' }, as: 'courier' })).status, 409);
+  assert.equal((await call('PUT', b, { body: { status: 'constructor' }, as: 'courier' })).status, 400);
+  const taken = await call('PUT', b, { body: { status: 'ПереданКурьеру' }, as: 'courier' });
+  assert.equal(taken.status, 200);
+  assert.equal(taken.data.courier, 'Тест');
+  assert.equal((await call('DELETE', b, { as: 'courier' })).status, 403);
+  assert.equal((await call('PUT', b, { body: { status: 'ВПути' }, as: 'courier' })).status, 200);
 
   const tracking = await call('GET', `/delivery/${express.data.id}`, { as: 'client' });
-  assert.equal(tracking.data.status, 'ПереданКурьеру');
+  assert.equal(tracking.data.status, 'ВПути');
   assert.equal(tracking.data.history.length, 3);
 
   assert.equal((await call('DELETE', b, { as: 'client' })).status, 409);
   const cancelled = await call('DELETE', a, { as: 'client' });
   assert.equal(cancelled.data.status, 'Отменен');
+
+  // Оператор отменяет и удаляет из базы.
+  assert.equal((await call('DELETE', b, { as: 'operator' })).data.status, 'Отменен');
+  assert.equal((await call('DELETE', `${b}?permanent=true`, { as: 'client' })).status, 403);
+  assert.equal((await call('DELETE', `${b}?permanent=true`, { as: 'operator' })).status, 200);
+  assert.equal((await call('GET', b, { as: 'client' })).status, 404);
+  const left = await pool.query('SELECT 1 FROM delivery_history WHERE order_id = $1', [express.data.id]);
+  assert.equal(left.rowCount, 0);
 });
 
 test('подбор пароля ограничен', async () => {

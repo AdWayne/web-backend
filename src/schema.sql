@@ -37,3 +37,7 @@ CREATE TABLE IF NOT EXISTS delivery_history (
     status   text NOT NULL,
     comment  text NOT NULL
 );
+
+-- Роль курьера и курьер заказа: добавляются и в уже работающую базу.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_courier boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS courier_id integer REFERENCES users;
